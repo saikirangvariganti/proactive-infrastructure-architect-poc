@@ -1,0 +1,53 @@
+---
+# NetworkPolicy: default-deny all ingress and egress in application namespaces
+# Applied as a baseline — explicit allow policies must be added per workload
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: apps  # apply to each application namespace
+  annotations:
+    policy.description: "Baseline network segmentation — deny all traffic unless explicitly permitted"
+spec:
+  podSelector: {}  # applies to all pods in namespace
+  policyTypes:
+    - Ingress
+    - Egress
+---
+# Allow DNS egress (required for service discovery)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-egress
+  namespace: apps
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Example: allow frontend pods to reach backend pods within the same namespace
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-frontend-to-backend
+  namespace: apps
+spec:
+  podSelector:
+    matchLabels:
+      tier: backend
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              tier: frontend
+      ports:
+        - protocol: TCP
+          port: 8080

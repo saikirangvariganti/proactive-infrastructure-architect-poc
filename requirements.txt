@@ -1,0 +1,15 @@
+# Infrastructure Architect POC — Python dependencies
+
+# AWS SDK
+boto3>=1.34.0
+
+# Ansible (install via pip; collections via ansible-galaxy)
+ansible>=8.0.0
+ansible-lint>=6.22.0
+
+# Terraform tooling
+# Install Terraform binary separately: https://www.terraform.io/downloads
+
+# Testing / linting
+pytest>=7.4.0
+yamllint>=1.33.0

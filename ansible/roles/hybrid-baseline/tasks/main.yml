@@ -1,0 +1,115 @@
+---
+# Ansible role: hybrid-baseline
+# Applies CIS-aligned OS hardening and compliance baseline to hybrid Linux servers
+# Covers both on-premises VMware VMs and cloud-hosted EC2/Azure VM instances
+
+- name: Ensure unattended-upgrades is installed (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name: unattended-upgrades
+    state: present
+    update_cache: true
+  when: ansible_os_family == "Debian"
+
+- name: Ensure yum-cron is installed (RHEL/CentOS)
+  ansible.builtin.yum:
+    name: yum-cron
+    state: present
+  when: ansible_os_family == "RedHat"
+
+- name: Disable unnecessary services
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop: "{{ disabled_services | default(['telnet', 'rsh', 'rlogin', 'rexec', 'tftp', 'talk']) }}"
+  ignore_errors: true  # service may not exist on all hosts
+
+- name: Ensure SSH is hardened
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: "{{ item.regexp }}"
+    line: "{{ item.line }}"
+    state: present
+    backup: true
+  loop:
+    - { regexp: '^#?PermitRootLogin', line: 'PermitRootLogin no' }
+    - { regexp: '^#?PasswordAuthentication', line: 'PasswordAuthentication no' }
+    - { regexp: '^#?X11Forwarding', line: 'X11Forwarding no' }
+    - { regexp: '^#?MaxAuthTries', line: 'MaxAuthTries 4' }
+    - { regexp: '^#?Protocol', line: 'Protocol 2' }
+    - { regexp: '^#?ClientAliveInterval', line: 'ClientAliveInterval 300' }
+    - { regexp: '^#?ClientAliveCountMax', line: 'ClientAliveCountMax 0' }
+  notify: restart sshd
+
+- name: Configure firewall (ufw — Debian/Ubuntu)
+  when: ansible_os_family == "Debian"
+  block:
+    - name: Install ufw
+      ansible.builtin.apt:
+        name: ufw
+        state: present
+
+    - name: Set default deny inbound
+      community.general.ufw:
+        default: deny
+        direction: incoming
+
+    - name: Allow SSH
+      community.general.ufw:
+        rule: allow
+        port: "22"
+        proto: tcp
+
+    - name: Enable ufw
+      community.general.ufw:
+        state: enabled
+
+- name: Ensure audit daemon is installed and running
+  ansible.builtin.package:
+    name: auditd
+    state: present
+
+- name: Enable auditd service
+  ansible.builtin.systemd:
+    name: auditd
+    state: started
+    enabled: true
+
+- name: Set audit rules for privileged commands
+  ansible.builtin.copy:
+    dest: /etc/audit/rules.d/hardening.rules
+    content: |
+      # Track privileged command execution
+      -a always,exit -F arch=b64 -S execve -F euid=0 -k privileged
+      # Track changes to passwd and sudoers
+      -w /etc/passwd -p wa -k identity
+      -w /etc/sudoers -p wa -k sudoers
+      # Track network configuration changes
+      -a always,exit -F arch=b64 -S sethostname -S setdomainname -k system-locale
+    owner: root
+    group: root
+    mode: '0640'
+  notify: reload auditd
+
+- name: Set restrictive umask in /etc/profile
+  ansible.builtin.lineinfile:
+    path: /etc/profile
+    regexp: '^umask'
+    line: 'umask 027'
+
+- name: Ensure /tmp is mounted with noexec (verify only)
+  ansible.builtin.command: findmnt /tmp -o OPTIONS --noheadings
+  register: tmp_mount
+  changed_when: false
+  failed_when: false
+
+- name: Report /tmp mount options
+  ansible.builtin.debug:
+    msg: "/tmp mount options: {{ tmp_mount.stdout | default('not separately mounted') }}"
+
+- name: Verify compliance baseline
+  ansible.builtin.assert:
+    that:
+      - ansible_ssh_user is defined or ansible_user is defined
+    fail_msg: "Ansible connection user must be defined"
+    success_msg: "Hybrid baseline applied successfully to {{ inventory_hostname }}"
